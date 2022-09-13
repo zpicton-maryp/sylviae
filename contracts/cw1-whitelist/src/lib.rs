@@ -4,9 +4,11 @@ pub mod error;
 #[cfg(any(test, feature = "tests"))]
 pub mod multitest;
 pub mod responses;
+pub mod whitelist;
 
 #[cfg(not(feature = "library"))]
 mod entry_points {
+    use contract::{ContractExecMsg, ContractQueryMsg, InstantiateMsg};
     use cosmwasm_std::{
         entry_point, from_slice, Binary, Deps, DepsMut, Env, MessageInfo, Response,
     };
@@ -23,9 +25,9 @@ mod entry_points {
         deps: DepsMut,
         env: Env,
         info: MessageInfo,
-        msg: Binary,
+        msg: InstantiateMsg,
     ) -> Result<Response, ContractError> {
-        from_slice::<InstantiateMsg>(&msg)?.dispatch(&CONTRACT, (deps, env, info))
+        msg.dispatch(&CONTRACT, (deps, env, info))
     }
 
     #[entry_point]
@@ -33,14 +35,14 @@ mod entry_points {
         deps: DepsMut,
         env: Env,
         info: MessageInfo,
-        msg: Binary,
+        msg: ContractExecMsg,
     ) -> Result<Response, ContractError> {
-        from_slice::<ContractExecMsg>(&msg)?.dispatch(&CONTRACT, (deps, env, info))
+        msg.dispatch(&CONTRACT, (deps, env, info))
     }
 
     #[entry_point]
-    pub fn query(deps: Deps, env: Env, msg: Binary) -> Result<Binary, ContractError> {
-        from_slice::<ContractQueryMsg>(&msg)?.dispatch(&CONTRACT, (deps, env))
+    pub fn query(deps: Deps, env: Env, msg: ContractQueryMsg) -> Result<Binary, ContractError> {
+        msg.dispatch(&CONTRACT, (deps, env))
     }
 }
 
