@@ -1,21 +1,22 @@
-use cosmwasm_std::{CosmosMsg, Response, StdError, StdResult};
+use cosmwasm_std::{CosmosMsg, CustomMsg, Response, StdError, StdResult};
 use generic::Generic;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use sylvia::contract;
 use sylvia::types::{ExecCtx, QueryCtx, SvCustomMsg};
 
 #[contract(module = crate::contract)]
 #[messages(generic as Generic)]
-#[sv::custom(msg=SvCustomMsg)]
-impl<InstantiateParam, ExecParam, QueryParam, MigrateParam, RetType, FieldType>
+#[sv::custom(msg=SvCustomMsg, query=SvCustomQuery)]
+impl<InstantiateT, ExecT, QueryT, MigrateT, FieldT>
     Generic<SvCustomMsg, SvCustomMsg, sylvia::types::SvCustomMsg>
-    for crate::contract::GenericContract<
-        InstantiateParam,
-        ExecParam,
-        QueryParam,
-        MigrateParam,
-        RetType,
-        FieldType,
-    >
+    for crate::contract::GenericContract<InstantiateT, ExecT, QueryT, MigrateT, FieldT>
+where
+    for<'msg_de> InstantiateT: CustomMsg + Deserialize<'msg_de> + 'msg_de,
+    ExecT: CustomMsg + DeserializeOwned + 'static,
+    QueryT: CustomMsg + DeserializeOwned + 'static,
+    MigrateT: CustomMsg + DeserializeOwned + 'static,
+    FieldT: 'static,
 {
     type Error = StdError;
 
@@ -23,7 +24,7 @@ impl<InstantiateParam, ExecParam, QueryParam, MigrateParam, RetType, FieldType>
     fn generic_exec(
         &self,
         _ctx: ExecCtx,
-        _msgs: Vec<CosmosMsg<sylvia::types::SvCustomMsg>>,
+        _msgs: Vec<CosmosMsg<SvCustomMsg>>,
     ) -> StdResult<Response> {
         Ok(Response::new())
     }
@@ -32,12 +33,16 @@ impl<InstantiateParam, ExecParam, QueryParam, MigrateParam, RetType, FieldType>
     // It's because we have to map unique generics used as they can be used multiple times.
     // If for some reason like here one type would be used in place of two generics either full
     // path or some alias has to be used.
+    //
+    // Sylvia will fail to recognize generic used if their path is different.
+    // F.e. if we this query would return `SvCustomMsg` and we would pass
+    // `sylvia::types::SvCustomMsg` to the `Generic` trait paths would not match.
     #[msg(query)]
     fn generic_query(
         &self,
         _ctx: QueryCtx,
-        _msg: sylvia::types::SvCustomMsg,
-    ) -> StdResult<SvCustomMsg> {
+        _msg: SvCustomMsg,
+    ) -> StdResult<sylvia::types::SvCustomMsg> {
         Ok(SvCustomMsg {})
     }
 }
@@ -48,17 +53,16 @@ mod tests {
     use crate::contract::sv::multitest_utils::CodeId;
     use cosmwasm_std::CosmosMsg;
     use sylvia::multitest::App;
-    use sylvia::types::SvCustomMsg;
+    use sylvia::types::{SvCustomMsg, SvCustomQuery};
 
     #[test]
     fn proxy_methods() {
-        let app = App::<cw_multi_test::BasicApp<SvCustomMsg>>::custom(|_, _, _| {});
+        let app = App::<cw_multi_test::BasicApp<SvCustomMsg, SvCustomQuery>>::custom(|_, _, _| {});
         let code_id: CodeId<
             SvCustomMsg,
             sylvia::types::SvCustomMsg,
             SvCustomMsg,
             SvCustomMsg,
-            sylvia::types::SvCustomMsg,
             String,
             _,
         > = CodeId::store_code(&app);
@@ -73,10 +77,9 @@ mod tests {
             .unwrap();
 
         contract
-            .generic_proxy()
             .generic_exec(vec![CosmosMsg::Custom(SvCustomMsg {})])
             .call(owner)
             .unwrap();
-        contract.generic_proxy().generic_query(SvCustomMsg).unwrap();
+        contract.generic_query(SvCustomMsg).unwrap();
     }
 }
