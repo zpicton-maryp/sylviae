@@ -1,9 +1,8 @@
-use cosmwasm_std::{CosmosMsg, CustomMsg, Response, StdError, StdResult};
+use cosmwasm_std::{CosmosMsg, Response, StdError, StdResult};
 use generic::Generic;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use sylvia::contract;
-use sylvia::types::{CustomQuery, ExecCtx, QueryCtx, SvCustomMsg};
+use sylvia::types::{CustomMsg, CustomQuery, ExecCtx, QueryCtx, SvCustomMsg};
 
 #[contract(module = crate::contract)]
 #[messages(generic as Generic)]
@@ -20,11 +19,11 @@ impl<InstantiateT, ExecT, QueryT, MigrateT, CustomMsgT, CustomQueryT, FieldT>
         FieldT,
     >
 where
-    for<'msg_de> InstantiateT: CustomMsg + Deserialize<'msg_de> + 'msg_de,
-    ExecT: CustomMsg + DeserializeOwned + 'static,
-    QueryT: CustomMsg + DeserializeOwned + 'static,
-    MigrateT: CustomMsg + DeserializeOwned + 'static,
-    CustomMsgT: CustomMsg + DeserializeOwned + 'static,
+    for<'msg_de> InstantiateT: cosmwasm_std::CustomMsg + Deserialize<'msg_de> + 'msg_de,
+    ExecT: CustomMsg + 'static,
+    QueryT: CustomMsg + 'static,
+    MigrateT: CustomMsg + 'static,
+    CustomMsgT: CustomMsg + 'static,
     CustomQueryT: CustomQuery + 'static,
     FieldT: 'static,
 {
