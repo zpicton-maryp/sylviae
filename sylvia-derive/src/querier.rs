@@ -1,7 +1,7 @@
 use convert_case::Case;
 use proc_macro2::TokenStream;
 use quote::{quote, ToTokens};
-use syn::{GenericParam, Ident, ItemImpl};
+use syn::{GenericParam, Generics, Ident, Type};
 
 use crate::associated_types::{AssociatedTypes, EmitAssociated, ItemType};
 use crate::check_generics::GetPath;
@@ -9,15 +9,14 @@ use crate::crate_module;
 use crate::message::{MsgField, MsgVariant, MsgVariants};
 use crate::parser::attributes::msg::MsgType;
 use crate::utils::{emit_bracketed_generics, SvCasing};
-use crate::variant_descs::AsVariantDescs;
 
-pub struct TraitQuerier<'a, Generic> {
+pub struct InterfaceQuerier<'a, Generic> {
     variants: &'a MsgVariants<'a, Generic>,
     associated_types: &'a AssociatedTypes<'a>,
     interface_name: &'a Ident,
 }
 
-impl<'a, Generic> TraitQuerier<'a, Generic>
+impl<'a, Generic> InterfaceQuerier<'a, Generic>
 where
     Generic: GetPath + PartialEq + ToTokens,
 {
@@ -33,7 +32,7 @@ where
         }
     }
 
-    pub fn emit_trait_querier(&self) -> TokenStream {
+    pub fn emit_querier_trait(&self) -> TokenStream {
         let sylvia = crate_module();
         let Self {
             variants,
@@ -60,29 +59,26 @@ where
             .map(|variant| variant.emit_querier_impl(&api_path))
             .collect::<Vec<_>>();
 
-        let methods_declaration = variants
+        let querier_methods_declaration = variants
             .variants()
-            .map(|variant| variant.emit_querier_declaration());
+            .map(|variant| variant.emit_querier_method_declaration());
 
-        let types_declaration = associated_types.filtered();
+        let types_declaration = associated_types.filtered().collect::<Vec<_>>();
         let where_clause = associated_types.as_where_clause();
 
         quote! {
             pub trait Querier {
                 #(#types_declaration)*
-
-                #(#methods_declaration)*
+                #(#querier_methods_declaration)*
             }
 
             impl <'a, C: #sylvia ::cw_std::CustomQuery, #(#all_generics,)*> Querier for #sylvia ::types::BoundQuerier<'a, C, dyn #interface_name <#( #all_generics = #all_generics,)*> > #where_clause {
                 #(type #generics = #generics;)*
-
                 #(#methods_trait_impl)*
             }
 
             impl <'a, C: #sylvia ::cw_std::CustomQuery, Contract: #interface_name> Querier for #sylvia ::types::BoundQuerier<'a, C, Contract> {
                 #(type #generics = <Contract as #interface_name > :: #generics;)*
-
                 #(#methods_trait_impl)*
             }
         }
@@ -90,35 +86,43 @@ where
 }
 
 pub struct ContractQuerier<'a> {
-    source: &'a ItemImpl,
+    generics: Generics,
+    self_ty: Type,
     variants: MsgVariants<'a, GenericParam>,
 }
 
 impl<'a> ContractQuerier<'a> {
-    pub fn new(source: &'a ItemImpl) -> Self {
-        let variants = MsgVariants::new(source.as_variants(), MsgType::Query, &[], &None);
-        Self { source, variants }
+    pub fn new(generics: Generics, self_ty: Type, variants: MsgVariants<'a, GenericParam>) -> Self {
+        Self {
+            generics,
+            self_ty,
+            variants,
+        }
     }
 
     pub fn emit(&self) -> TokenStream {
         let sylvia = crate_module();
         let Self {
-            source, variants, ..
+            generics,
+            self_ty,
+            variants,
+            ..
         } = self;
 
-        let where_clause = &source.generics.where_clause;
-        let generics: Vec<_> = source.generics.params.iter().collect();
-        let contract = &source.self_ty;
+        let where_clause = &generics.where_clause;
+        let generics: Vec<_> = generics.params.iter().collect();
+        let contract = &self_ty;
 
         let accessor = MsgType::Query.as_accessor_name();
         let api_path = quote! { < #contract as #sylvia ::types::ContractApi>:: #accessor };
-        let methods_impl = variants
+
+        let querier_methods_impl = variants
             .variants()
             .map(|variant| variant.emit_querier_impl(&api_path));
 
-        let methods_declaration = variants
+        let querier_methods_declaration = variants
             .variants()
-            .map(|variant| variant.emit_querier_declaration());
+            .map(|variant| variant.emit_querier_method_declaration());
 
         let types_declaration = where_clause
             .as_ref()
@@ -130,8 +134,6 @@ impl<'a> ContractQuerier<'a> {
             .map(EmitAssociated::emit_implementation)
             .unwrap_or(vec![]);
 
-        let contract_name = *source.self_ty.clone();
-
         let bracketed_generics = if !generics.is_empty() {
             quote! { < #(#generics,)* > }
         } else {
@@ -141,25 +143,23 @@ impl<'a> ContractQuerier<'a> {
         quote! {
             pub trait Querier #bracketed_generics {
                 #(#types_declaration)*
-
-                #(#methods_declaration)*
+                #(#querier_methods_declaration)*
             }
 
-            impl <'sv_querier_lifetime, #(#generics,)* C: #sylvia ::cw_std::CustomQuery> Querier #bracketed_generics for #sylvia ::types::BoundQuerier<'sv_querier_lifetime, C, #contract_name > #where_clause {
+            impl <'sv_querier_lifetime, #(#generics,)* C: #sylvia ::cw_std::CustomQuery> Querier #bracketed_generics for #sylvia ::types::BoundQuerier<'sv_querier_lifetime, C, #contract > #where_clause {
                 #(#types_implementation)*
-
-                #(#methods_impl)*
+                #(#querier_methods_impl)*
             }
         }
     }
 }
 
-trait EmitMethod {
+trait EmitQuerierMethod {
     fn emit_querier_impl(&self, api_path: &TokenStream) -> TokenStream;
-    fn emit_querier_declaration(&self) -> TokenStream;
+    fn emit_querier_method_declaration(&self) -> TokenStream;
 }
 
-impl EmitMethod for MsgVariant<'_> {
+impl EmitQuerierMethod for MsgVariant<'_> {
     fn emit_querier_impl(&self, api_path: &TokenStream) -> TokenStream {
         let sylvia = crate_module();
         let name = self.name();
@@ -178,7 +178,7 @@ impl EmitMethod for MsgVariant<'_> {
         }
     }
 
-    fn emit_querier_declaration(&self) -> TokenStream {
+    fn emit_querier_method_declaration(&self) -> TokenStream {
         let sylvia = crate_module();
         let name = self.name();
         let return_type = self.return_type();
